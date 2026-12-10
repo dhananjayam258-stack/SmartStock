@@ -1,0 +1,6 @@
+{
+  "name": "SmartStock",
+  "description": "Complete shop management platform for inventory, POS billing, employee join codes & time logs, customers, suppliers, expenses, and real-time profit analytics.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
