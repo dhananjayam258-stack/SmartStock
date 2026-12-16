@@ -381,6 +381,30 @@ function runMigrations(db: DatabaseSync): void {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS platform_admin_credentials (
+      email TEXT PRIMARY KEY,
+      name TEXT NOT NULL DEFAULT 'Platform Admin',
+      password_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS auth_audit_events (
+      id TEXT PRIMARY KEY,
+      event_type TEXT NOT NULL CHECK (event_type IN ('login', 'logout', 'register', 'login_failed', 'auto_logout')),
+      actor_role TEXT NOT NULL CHECK (actor_role IN ('owner', 'employee', 'admin')),
+      actor_id TEXT,
+      actor_name TEXT NOT NULL,
+      actor_email TEXT,
+      employee_code TEXT,
+      shop_id TEXT,
+      shop_name TEXT,
+      auth_method TEXT NOT NULL,
+      ip_address TEXT NOT NULL DEFAULT '',
+      user_agent TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_products_shop ON products(shop_id);
     CREATE INDEX IF NOT EXISTS idx_products_search ON products(shop_id, name, sku, barcode);
     CREATE INDEX IF NOT EXISTS idx_invoices_shop_date ON invoices(shop_id, created_at);
@@ -393,5 +417,8 @@ function runMigrations(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_suppliers_shop ON suppliers(shop_id, name);
     CREATE INDEX IF NOT EXISTS idx_expenses_shop_date ON expenses(shop_id, expense_date);
     CREATE INDEX IF NOT EXISTS idx_notifications_shop ON notifications(shop_id, is_read, created_at);
+    CREATE INDEX IF NOT EXISTS idx_auth_audit_created ON auth_audit_events(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_auth_audit_role ON auth_audit_events(actor_role, event_type, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_auth_audit_shop ON auth_audit_events(shop_id, created_at DESC);
   `);
 }

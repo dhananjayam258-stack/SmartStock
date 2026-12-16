@@ -11,6 +11,7 @@ import {
   Package,
   Receipt,
   Settings,
+  ShieldCheck,
   ShoppingBag,
   Store,
   Truck,
@@ -47,10 +48,11 @@ interface LayoutProps {
   activeNav: NavKey;
   onNavigate: (nav: NavKey) => void;
   unreadNotifications: number;
+  onOpenAdmin?: () => void;
   children: React.ReactNode;
 }
 
-export function Layout({ activeNav, onNavigate, unreadNotifications, children }: LayoutProps) {
+export function Layout({ activeNav, onNavigate, unreadNotifications, onOpenAdmin, children }: LayoutProps) {
   const { user, shop, logout, hasPermission } = useAuth();
   const { showToast } = useToast();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -67,6 +69,7 @@ export function Layout({ activeNav, onNavigate, unreadNotifications, children }:
   if (!user || !shop) return null;
 
   const isOwner = user.role === 'owner';
+  const isPlatformAdminOwner = isOwner && user.email?.toLowerCase() === 'dhananjaya.m258@gmail.com';
 
   const allNavItems: NavItem[] = [
     {
@@ -225,6 +228,19 @@ export function Layout({ activeNav, onNavigate, unreadNotifications, children }:
             {isOwner ? 'Shop Owner' : `Employee · ${user.employeeCode}`}
           </p>
         </div>
+        {isPlatformAdminOwner && onOpenAdmin && (
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen(false);
+              onOpenAdmin();
+            }}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+          >
+            <ShieldCheck className="w-4 h-4 shrink-0 text-[#16A34A]" />
+            <span>Admin Dashboard</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void handleLogout()}

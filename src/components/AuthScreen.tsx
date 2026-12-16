@@ -6,7 +6,7 @@ import { useToast } from '../context/ToastContext';
 type AuthTab = 'owner-login' | 'owner-register' | 'employee-login';
 type EmployeeLoginMode = 'pin' | 'password';
 
-export function AuthScreen() {
+export function AuthScreen({ onOpenAdmin }: { onOpenAdmin?: () => void }) {
   const { loginOwner, registerOwner, loginOwnerWithGoogle, loginEmployeeWithPin, loginEmployeeWithPassword } =
     useAuth();
   const { showToast } = useToast();
@@ -539,6 +539,19 @@ export function AuthScreen() {
                 Start Shift & Sign In
               </button>
             </form>
+          )}
+
+          {onOpenAdmin && (
+            <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+              <span>Platform administrator access</span>
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="font-medium text-slate-700 hover:text-slate-900 underline underline-offset-4"
+              >
+                Admin Login
+              </button>
+            </div>
           )}
         </div>
       </div>

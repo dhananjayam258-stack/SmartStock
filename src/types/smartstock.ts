@@ -367,3 +367,56 @@ export interface FinanceSummary {
   cashAdjustments: number;
   closingBalance: number;
 }
+
+export interface PlatformAdminUser {
+  email: string;
+  name: string;
+  role: 'platform_admin';
+  authMethod: 'google' | 'password';
+}
+
+export interface AdminOverviewStats {
+  totalShops: number;
+  myOwnShops: number;
+  totalOwners: number;
+  totalEmployees: number;
+  activeStaffShifts: number;
+  totalLogins: number;
+  totalLogouts: number;
+  totalAuthEvents: number;
+}
+
+export interface AdminShopSummary {
+  id: string;
+  ownerId: string;
+  name: string;
+  address: string;
+  phone: string;
+  gstin: string;
+  joinCode: string;
+  ownerName: string;
+  ownerEmail: string;
+  isMyShop: boolean;
+  productCount: number;
+  employeeCount: number;
+  invoiceCount: number;
+  totalSales: number;
+  activeSessions: number;
+  createdAt: string;
+}
+
+export interface AuthAuditEventRecord {
+  id: string;
+  eventType: 'login' | 'logout' | 'register' | 'login_failed' | 'auto_logout';
+  actorRole: 'owner' | 'employee' | 'admin';
+  actorId: string | null;
+  actorName: string;
+  actorEmail: string | null;
+  employeeCode: string | null;
+  shopId: string | null;
+  shopName: string | null;
+  authMethod: string;
+  ipAddress: string;
+  createdAt: string;
+}
+

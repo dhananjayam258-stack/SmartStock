@@ -13,6 +13,7 @@ import purchasesRoutes from './src/server/routes/purchases.ts';
 import expensesRoutes from './src/server/routes/expenses.ts';
 import financeRoutes from './src/server/routes/finance.ts';
 import settingsRoutes from './src/server/routes/settings.ts';
+import adminRoutes from './src/server/routes/admin.ts';
 
 async function startServer() {
   // Initialize SQLite schema on boot
@@ -29,6 +30,7 @@ async function startServer() {
   });
 
   app.use('/api/auth', authRoutes);
+  app.use('/api/admin', adminRoutes);
   app.use('/api/dashboard', dashboardRoutes);
   app.use('/api/inventory', inventoryRoutes);
   app.use('/api/invoices', billingRoutes);

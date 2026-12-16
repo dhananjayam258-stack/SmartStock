@@ -179,6 +179,48 @@ export function insertTransaction(
   return id;
 }
 
+export type AuthAuditEventType = 'login' | 'logout' | 'register' | 'login_failed' | 'auto_logout';
+
+export function logAuthAuditEvent(
+  db: DatabaseSync,
+  params: {
+    eventType: AuthAuditEventType;
+    actorRole: 'owner' | 'employee' | 'admin';
+    actorId?: string | null;
+    actorName: string;
+    actorEmail?: string | null;
+    employeeCode?: string | null;
+    shopId?: string | null;
+    shopName?: string | null;
+    authMethod: string;
+    ipAddress?: string;
+    userAgent?: string;
+    createdAt?: string;
+  }
+): void {
+  const ts = params.createdAt || new Date().toISOString();
+  db.prepare(
+    `INSERT INTO auth_audit_events (
+      id, event_type, actor_role, actor_id, actor_name, actor_email, employee_code,
+      shop_id, shop_name, auth_method, ip_address, user_agent, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    generateId('aut'),
+    params.eventType,
+    params.actorRole,
+    params.actorId ?? null,
+    params.actorName,
+    params.actorEmail ?? null,
+    params.employeeCode ?? null,
+    params.shopId ?? null,
+    params.shopName ?? null,
+    params.authMethod,
+    params.ipAddress ?? '',
+    params.userAgent ?? '',
+    ts
+  );
+}
+
 export function sweepTimedOutEmployeeSessions(db: DatabaseSync, shopId: string): void {
   const settings = db
     .prepare('SELECT session_inactivity_minutes FROM shop_settings WHERE shop_id = ?')
@@ -187,8 +229,23 @@ export function sweepTimedOutEmployeeSessions(db: DatabaseSync, shopId: string):
   if (timeoutMinutes <= 0) return;
 
   const activeRows = db
-    .prepare(`SELECT id, employee_id, login_at, last_activity_at FROM employee_sessions WHERE shop_id = ? AND status = 'active'`)
-    .all(shopId) as { id: string; employee_id: string; login_at: string; last_activity_at: string }[];
+    .prepare(
+      `SELECT es.id, es.employee_id, es.login_at, es.last_activity_at, e.name as emp_name, e.employee_code, e.email as emp_email, s.name as shop_name
+       FROM employee_sessions es
+       JOIN employees e ON e.id = es.employee_id
+       JOIN shops s ON s.id = es.shop_id
+       WHERE es.shop_id = ? AND es.status = 'active'`
+    )
+    .all(shopId) as {
+    id: string;
+    employee_id: string;
+    login_at: string;
+    last_activity_at: string;
+    emp_name: string;
+    employee_code: string;
+    emp_email: string;
+    shop_name: string;
+  }[];
 
   const nowMs = Date.now();
   for (const row of activeRows) {
@@ -199,6 +256,19 @@ export function sweepTimedOutEmployeeSessions(db: DatabaseSync, shopId: string):
       db.prepare(
         `UPDATE employee_sessions SET status = ?, logout_at = ?, duration_seconds = ? WHERE id = ?`
       ).run(newStatus, row.last_activity_at, duration, row.id);
+
+      logAuthAuditEvent(db, {
+        eventType: 'auto_logout',
+        actorRole: 'employee',
+        actorId: row.employee_id,
+        actorName: row.emp_name,
+        actorEmail: row.emp_email || null,
+        employeeCode: row.employee_code,
+        shopId,
+        shopName: row.shop_name,
+        authMethod: 'inactivity_timeout',
+        createdAt: row.last_activity_at,
+      });
     }
   }
 }

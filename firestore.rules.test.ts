@@ -34,4 +34,6 @@ test('Dirty Dozen security invariants are enforced across all collections', () =
   assertRuleContains(/allow list:\s*if\s+isVerified\(\)\s*&&\s*resource\.data\.ownerId\s*==\s*request\.auth\.uid/, 'Must enforce resource.data.ownerId on list queries');
   // Never delete financial invoices
   assertRuleContains(/match\s*\/invoices\/\{invoiceId\}[\s\S]*?allow delete:\s*if false;/, 'Must forbid deleting invoices');
+  // Admin email locked strictly to dhananjaya.m258@gmail.com
+  assertRuleContains(/request\.auth\.token\.email\s*==\s*'dhananjaya\.m258@gmail\.com'/, 'Must enforce dhananjaya.m258@gmail.com as admin');
 });

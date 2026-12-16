@@ -20,8 +20,9 @@ import { TimeLogsPage } from './pages/TimeLogsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { AdminPortal } from './pages/AdminPortal';
 
-function SmartStockShell() {
+function SmartStockShell({ onOpenAdmin }: { onOpenAdmin: () => void }) {
   const { user, loading, hasPermission } = useAuth();
   const [activeNav, setActiveNav] = useState<NavKey>('dashboard');
   const [unreadCount, setUnreadCount] = useState(0);
@@ -66,7 +67,7 @@ function SmartStockShell() {
   }
 
   if (!user) {
-    return <AuthScreen />;
+    return <AuthScreen onOpenAdmin={onOpenAdmin} />;
   }
 
   const isOwner = user.role === 'owner';
@@ -134,18 +135,46 @@ function SmartStockShell() {
   };
 
   return (
-    <Layout activeNav={resolvedNav} onNavigate={setActiveNav} unreadNotifications={unreadCount}>
+    <Layout
+      activeNav={resolvedNav}
+      onNavigate={setActiveNav}
+      unreadNotifications={unreadCount}
+      onOpenAdmin={onOpenAdmin}
+    >
       {renderPage()}
     </Layout>
   );
 }
 
 export default function App() {
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigatePath = useCallback((nextPath: string) => {
+    if (typeof window !== 'undefined' && window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setPathname(nextPath);
+  }, []);
+
+  const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
+
   return (
     <ErrorBoundary>
       <ToastProvider>
         <AuthProvider>
-          <SmartStockShell />
+          {isAdminRoute ? (
+            <AdminPortal onExitToShop={() => navigatePath('/')} />
+          ) : (
+            <SmartStockShell onOpenAdmin={() => navigatePath('/admin')} />
+          )}
         </AuthProvider>
       </ToastProvider>
     </ErrorBoundary>

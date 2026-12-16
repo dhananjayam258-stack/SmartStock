@@ -19,7 +19,7 @@ import {
   verifySessionToken,
   type AuthedRequest,
 } from '../security.ts';
-import { createNotification, logAudit, logEmployeeActivity } from '../helpers.ts';
+import { createNotification, logAudit, logAuthAuditEvent, logEmployeeActivity } from '../helpers.ts';
 import { computeSessionDurationSeconds } from '../../utils/calculations.ts';
 import type { AuthSessionResponse, EmployeePermissions, ShopInfo, ShopSettings } from '../../types/smartstock.ts';
 
@@ -130,6 +130,20 @@ router.post('/owner/register', (req, res) => {
         entityType: 'shop',
         entityId: shopId,
       });
+
+      logAuthAuditEvent(tx, {
+        eventType: 'register',
+        actorRole: 'owner',
+        actorId: userId,
+        actorName: String(ownerName).trim(),
+        actorEmail: cleanEmail,
+        shopId,
+        shopName: String(shopName).trim(),
+        authMethod: 'password',
+        ipAddress: String(req.ip || ''),
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 240),
+        createdAt: now,
+      });
     });
 
     const token = signSessionToken({ uid: userId, role: 'owner', shopId });
@@ -171,15 +185,40 @@ router.post('/owner/login', (req, res) => {
       .get(cleanEmail) as { id: string; name: string; email: string; password_hash: string | null } | undefined;
 
     if (!user || !user.password_hash || !verifySecret(String(password), user.password_hash)) {
+      logAuthAuditEvent(db, {
+        eventType: 'login_failed',
+        actorRole: 'owner',
+        actorId: user?.id ?? null,
+        actorName: user?.name ?? cleanEmail,
+        actorEmail: cleanEmail,
+        authMethod: 'password',
+        ipAddress: String(req.ip || ''),
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 240),
+      });
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
     }
 
-    const shopRow = db.prepare('SELECT id FROM shops WHERE owner_id = ?').get(user.id) as { id: string } | undefined;
+    const shopRow = db
+      .prepare('SELECT id, name FROM shops WHERE owner_id = ? ORDER BY created_at DESC LIMIT 1')
+      .get(user.id) as { id: string; name: string } | undefined;
     if (!shopRow) {
       res.status(404).json({ error: 'No shop associated with this owner account.' });
       return;
     }
+
+    logAuthAuditEvent(db, {
+      eventType: 'login',
+      actorRole: 'owner',
+      actorId: user.id,
+      actorName: user.name,
+      actorEmail: user.email,
+      shopId: shopRow.id,
+      shopName: shopRow.name,
+      authMethod: 'password',
+      ipAddress: String(req.ip || ''),
+      userAgent: String(req.headers['user-agent'] || '').slice(0, 240),
+    });
 
     const token = signSessionToken({ uid: user.id, role: 'owner', shopId: shopRow.id });
     setSessionCookie(res, token);
@@ -226,6 +265,7 @@ router.post('/owner/google', async (req, res) => {
       .get(decoded.uid, email) as { id: string; name: string; email: string } | undefined;
 
     let shopId = '';
+    let shopNameResolved = '';
 
     if (!user) {
       const userId = generateId('usr');
@@ -233,6 +273,7 @@ router.post('/owner/google', async (req, res) => {
       const joinCode = generateUniqueJoinCode();
       const now = new Date().toISOString();
       const defaultShopName = String(shopName || `${name}'s Shop`).trim();
+      shopNameResolved = defaultShopName;
 
       runInTransaction((tx) => {
         tx.prepare(
@@ -246,26 +287,58 @@ router.post('/owner/google', async (req, res) => {
         ).run(shopId, userId, defaultShopName, joinCode, now);
 
         tx.prepare(`INSERT INTO shop_settings (shop_id, updated_at) VALUES (?, ?)`).run(shopId, now);
+
+        logAuthAuditEvent(tx, {
+          eventType: 'register',
+          actorRole: 'owner',
+          actorId: userId,
+          actorName: name,
+          actorEmail: email,
+          shopId,
+          shopName: defaultShopName,
+          authMethod: 'google',
+          ipAddress: String(req.ip || ''),
+          userAgent: String(req.headers['user-agent'] || '').slice(0, 240),
+          createdAt: now,
+        });
       });
 
       user = { id: userId, name, email };
     } else {
       db.prepare('UPDATE users SET firebase_uid = COALESCE(firebase_uid, ?) WHERE id = ?').run(decoded.uid, user.id);
-      const shopRow = db.prepare('SELECT id FROM shops WHERE owner_id = ?').get(user.id) as { id: string } | undefined;
+      const shopRow = db
+        .prepare('SELECT id, name FROM shops WHERE owner_id = ? ORDER BY created_at DESC LIMIT 1')
+        .get(user.id) as { id: string; name: string } | undefined;
       if (!shopRow) {
         shopId = generateId('shp');
         const joinCode = generateUniqueJoinCode();
         const now = new Date().toISOString();
+        const fallbackName = String(shopName || `${name}'s Shop`).trim();
+        shopNameResolved = fallbackName;
         runInTransaction((tx) => {
           tx.prepare(
             `INSERT INTO shops (id, owner_id, name, join_code, created_at)
              VALUES (?, ?, ?, ?, ?)`
-          ).run(shopId, user!.id, `${name}'s Shop`, joinCode, now);
+          ).run(shopId, user!.id, fallbackName, joinCode, now);
           tx.prepare(`INSERT INTO shop_settings (shop_id, updated_at) VALUES (?, ?)`).run(shopId, now);
         });
       } else {
         shopId = shopRow.id;
+        shopNameResolved = shopRow.name;
       }
+
+      logAuthAuditEvent(db, {
+        eventType: 'login',
+        actorRole: 'owner',
+        actorId: user.id,
+        actorName: user.name,
+        actorEmail: user.email,
+        shopId,
+        shopName: shopNameResolved,
+        authMethod: 'google',
+        ipAddress: String(req.ip || ''),
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 240),
+      });
     }
 
     const token = signSessionToken({ uid: user.id, role: 'owner', shopId });
@@ -415,6 +488,24 @@ router.post('/employee/login', (req, res) => {
         message: `${emp!.name} (${emp!.employee_code}) started a shift session.`,
         severity: 'info',
       });
+
+      const shopInfo = tx.prepare('SELECT name FROM shops WHERE id = ?').get(emp!.shop_id) as
+        | { name: string }
+        | undefined;
+      logAuthAuditEvent(tx, {
+        eventType: 'login',
+        actorRole: 'employee',
+        actorId: emp!.id,
+        actorName: emp!.name,
+        actorEmail: emp!.email || null,
+        employeeCode: emp!.employee_code,
+        shopId: emp!.shop_id,
+        shopName: shopInfo?.name ?? null,
+        authMethod: mode === 'pin' ? 'pin' : 'employee_id',
+        ipAddress: String(req.ip || ''),
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 240),
+        createdAt: now,
+      });
     });
 
     const token = signSessionToken({
@@ -456,37 +547,83 @@ router.post('/logout', (req: AuthedRequest, res) => {
     const rawToken = cookies[SESSION_COOKIE_NAME] || bearer;
     const payload = rawToken ? verifySessionToken(rawToken) : null;
 
-    if (payload && payload.role === 'employee' && payload.sessionId) {
+    if (payload && payload.role === 'owner') {
+      const db = getDb();
+      const userRow = db
+        .prepare('SELECT id, name, email FROM users WHERE id = ?')
+        .get(payload.uid) as { id: string; name: string; email: string } | undefined;
+      const shopRow = db
+        .prepare('SELECT id, name FROM shops WHERE id = ?')
+        .get(payload.shopId) as { id: string; name: string } | undefined;
+
+      if (userRow) {
+        logAuthAuditEvent(db, {
+          eventType: 'logout',
+          actorRole: 'owner',
+          actorId: userRow.id,
+          actorName: userRow.name,
+          actorEmail: userRow.email,
+          shopId: payload.shopId,
+          shopName: shopRow?.name ?? null,
+          authMethod: 'session',
+          ipAddress: String(req.ip || ''),
+          userAgent: String(req.headers['user-agent'] || '').slice(0, 240),
+        });
+      }
+    } else if (payload && payload.role === 'employee') {
       const now = new Date().toISOString();
       runInTransaction((tx) => {
-        const sess = tx
-          .prepare('SELECT id, login_at, status FROM employee_sessions WHERE id = ? AND employee_id = ?')
-          .get(payload.sessionId!, payload.uid) as
-          | { id: string; login_at: string; status: string }
-          | undefined;
         const emp = tx
-          .prepare('SELECT name, employee_code FROM employees WHERE id = ?')
-          .get(payload.uid) as { name: string; employee_code: string } | undefined;
+          .prepare('SELECT name, employee_code, email FROM employees WHERE id = ?')
+          .get(payload.uid) as { name: string; employee_code: string; email: string } | undefined;
+        const shopRow = tx
+          .prepare('SELECT name FROM shops WHERE id = ?')
+          .get(payload.shopId) as { name: string } | undefined;
 
-        if (sess && sess.status === 'active' && emp) {
-          const duration = computeSessionDurationSeconds(sess.login_at, now);
-          tx.prepare(
-            `UPDATE employee_sessions SET status = 'closed', logout_at = ?, last_activity_at = ?, duration_seconds = ? WHERE id = ?`
-          ).run(now, now, duration, sess.id);
+        if (payload.sessionId) {
+          const sess = tx
+            .prepare('SELECT id, login_at, status FROM employee_sessions WHERE id = ? AND employee_id = ?')
+            .get(payload.sessionId, payload.uid) as
+            | { id: string; login_at: string; status: string }
+            | undefined;
 
-          logEmployeeActivity(tx, {
+          if (sess && sess.status === 'active' && emp) {
+            const duration = computeSessionDurationSeconds(sess.login_at, now);
+            tx.prepare(
+              `UPDATE employee_sessions SET status = 'closed', logout_at = ?, last_activity_at = ?, duration_seconds = ? WHERE id = ?`
+            ).run(now, now, duration, sess.id);
+
+            logEmployeeActivity(tx, {
+              shopId: payload.shopId,
+              employeeId: payload.uid,
+              action: 'LOGOUT',
+              description: `${emp.name} (${emp.employee_code}) signed out.`,
+            });
+
+            createNotification(tx, {
+              shopId: payload.shopId,
+              eventType: 'Employee Logout',
+              title: `Employee Signed Out: ${emp.name}`,
+              message: `${emp.name} (${emp.employee_code}) ended their session.`,
+              severity: 'info',
+            });
+          }
+        }
+
+        if (emp) {
+          logAuthAuditEvent(tx, {
+            eventType: 'logout',
+            actorRole: 'employee',
+            actorId: payload.uid,
+            actorName: emp.name,
+            actorEmail: emp.email || null,
+            employeeCode: emp.employee_code,
             shopId: payload.shopId,
-            employeeId: payload.uid,
-            action: 'LOGOUT',
-            description: `${emp.name} (${emp.employee_code}) signed out.`,
-          });
-
-          createNotification(tx, {
-            shopId: payload.shopId,
-            eventType: 'Employee Logout',
-            title: `Employee Signed Out: ${emp.name}`,
-            message: `${emp.name} (${emp.employee_code}) ended their session.`,
-            severity: 'info',
+            shopName: shopRow?.name ?? null,
+            authMethod: 'session',
+            ipAddress: String(req.ip || ''),
+            userAgent: String(req.headers['user-agent'] || '').slice(0, 240),
+            createdAt: now,
           });
         }
       });
